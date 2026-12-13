@@ -1,10 +1,15 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { supabase, dashboardLoginEmail, dashboardRegister } from "../lib/supabaseClient";
+import DigitalRain from "../lib/DigitalRain";
 import logo from "../image/idm.png";
 import "./LoginPage.css";
 
 // ── Default admin shortcut ────────────────────────────────────────────────────
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Only the email or username is remembered on this computer, never the password.
+const LAST_LOGIN_KEY = "ieces-last-login";
+const lastLogin = () => localStorage.getItem(LAST_LOGIN_KEY) || "";
 
 function PasswordInput({ id, value, onChange, placeholder }) {
   const [visible, setVisible] = useState(false);
@@ -48,7 +53,8 @@ function PasswordInput({ id, value, onChange, placeholder }) {
 }
 
 export default function LoginPage({ onSuccess, addToast }) {
-  const [identifier, setIdentifier]   = useState("");
+  const identifierInput = useRef(null);
+  const [identifier, setIdentifier]   = useState(lastLogin);
   const [password, setPassword]       = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -97,12 +103,7 @@ export default function LoginPage({ onSuccess, addToast }) {
         }
 
         addToast("Registration successful! You can now log in.", "success");
-        setMode("login");
-        setIdentifier("");
-        setPassword("");
-        setConfirmPassword("");
-        setDisplayName("");
-        setUsername("");
+        switchTo("login");
         return;
       }
 
@@ -129,6 +130,7 @@ export default function LoginPage({ onSuccess, addToast }) {
       }
 
       if (data?.session) {
+        localStorage.setItem(LAST_LOGIN_KEY, identifier.trim());
         addToast("Logged in to IECES.", "success");
         onSuccess(data.session);
       }
@@ -139,17 +141,28 @@ export default function LoginPage({ onSuccess, addToast }) {
     }
   };
 
-  const switchTo = (next) => {
-    setMode(next);
-    setIdentifier("");
+  const resetFields = (nextIdentifier) => {
+    setIdentifier(nextIdentifier);
     setPassword("");
     setConfirmPassword("");
     setDisplayName("");
     setUsername("");
   };
 
+  const switchTo = (next) => {
+    setMode(next);
+    resetFields(next === "login" ? lastLogin() : "");
+  };
+
+  const clearEntries = () => {
+    if (mode === "login") localStorage.removeItem(LAST_LOGIN_KEY);
+    resetFields("");
+    identifierInput.current?.focus();
+  };
+
   return (
     <div className="login-page-container">
+      <DigitalRain className="login-rain" />
       <div className="login-card">
         {/* ── Brand panel ── */}
         <div className="login-brand">
@@ -176,16 +189,41 @@ export default function LoginPage({ onSuccess, addToast }) {
               <label htmlFor="identifier">
                 {mode === "register" ? "Email" : "Username or email"}
               </label>
-              <input
-                id="identifier"
-                type="text"
-                required
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder={
-                  mode === "register" ? "Enter your email" : "username here"
-                }
-              />
+              <div className="password-field">
+                <input
+                  id="identifier"
+                  ref={identifierInput}
+                  type="text"
+                  required
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder={
+                    mode === "register" ? "Enter your email" : "username here"
+                  }
+                />
+                {identifier && (
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    onClick={clearEntries}
+                    aria-label="Clear all entries"
+                    title="Clear all entries"
+                  >
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M6 6l12 12M18 6L6 18" />
+                    </svg>
+                  </button>
+                )}
+              </div>
             </div>
 
             {mode === "register" && (

@@ -130,6 +130,9 @@ function createWindow() {
     height: 820,
     minWidth: 1000,
     minHeight: 650,
+    // The installed app already gets its icon from the .exe.
+    icon: app.isPackaged ? undefined : path.join(__dirname, '../public/idm.ico'),
+    backgroundColor: '#0d1f3c', // matches the splash, so no white flash at startup
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

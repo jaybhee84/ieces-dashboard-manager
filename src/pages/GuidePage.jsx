@@ -15,7 +15,7 @@ const sections = [
       {
         task: "Sign in",
         steps: [
-          "Type your username or your email, then your password.",
+          "Type your username or your email, then your password. The last one used is filled in for you; choose × to clear it.",
           "Choose Login. You are asked to sign in again each time the app is opened.",
         ],
       },
@@ -54,7 +54,7 @@ const sections = [
         task: "Allow a new user",
         steps: [
           "Open the application the person needs.",
-          "Under Allowed emails, type their email address and choose Allow.",
+          "Under Allowed emails, type their email address and choose Allow. In News Manager, use Allowed teachers or Allowed students.",
           "Tell the person they can now create their account inside that application.",
         ],
         note: "Each application has its own list. Allowing an email in one application does not allow it in the others.",
@@ -64,7 +64,7 @@ const sections = [
         steps: [
           "Choose Remove beside the email.",
         ],
-        note: "Removing an email only blocks new registration. If the person already has an account, delete or disable the account as well.",
+        note: "Removing an email blocks new registration. In News Manager it also stops an existing teacher or student from using the app. For other applications, if the person already has an account, delete or disable the account as well.",
       },
     ],
   },
@@ -77,15 +77,17 @@ const sections = [
       {
         task: "The user forgot their password",
         steps: [
-          "Choose Send reset email. The user opens the email and sets a new password.",
+          "Choose Reset password beside the user, then Reset. Their password becomes user123.",
+          "Tell the user to sign in with it.",
+          "For a private password, open Account help, choose Generate, then Set password.",
         ],
+        note: "Everyone who is reset gets the same password, so anyone who knows it and the username can sign in. Use Set password for teachers and administrators.",
       },
       {
         task: "The user does not receive the reset email",
         steps: [
           "Type a temporary password, or choose Generate.",
           "Choose Set password, then give the password to the user directly.",
-          "Ask the user to change it after signing in.",
         ],
       },
       {

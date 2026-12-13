@@ -61,8 +61,12 @@ export async function dashboardLoginEmail(username) {
   return { email: data || null, error };
 }
 
-export function dashboardDeleteUser(user_id) {
-  return callDashboardAuth({ action: "delete_user", user_id });
+// Removes the user from one app; the login stays if another app uses it.
+export async function dashboardDeleteUser(user_id, app) {
+  const result = await callDashboardAuth({ action: "delete_app_user", user_id, app });
+  return result?.error === "Unknown action."
+    ? { error: "Deleting accounts is paused until the updated dashboard-auth function is deployed in Supabase." }
+    : result;
 }
 
 // ── Dashboard allowed emails ──────────────────────────────────────────────────
@@ -91,10 +95,15 @@ export async function getAllowedEmails() {
 }
 
 // ── Per-app allowed emails ────────────────────────────────────────────────────
-// appKey: "report" | "portal" | "news"
+// appKey: "report" | "portal" | "news" (teachers) | "news_student"
 // Maps to table: report_allowed_users, portal_allowed_users, etc.
 
 const appTable = (appKey) => `${appKey}_allowed_users`;
+
+// The system owner and the Portal superadmin are listed only after the code is entered.
+const SUPERADMIN_EMAILS = ["jaybhee84@gmail.com", "superadmin@ieces.local"];
+export const isSuperadminEmail = (email) =>
+  SUPERADMIN_EMAILS.includes(email?.trim().toLowerCase());
 
 export async function getAppAllowedEmails(appKey) {
   const { data, error } = await supabase

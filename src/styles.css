@@ -52,12 +52,10 @@ button {
 }
 
 .brand img {
-    width: 40px;
-    height: 40px;
-    object-fit: contain;
-    background: #fff;
-    border-radius: 10px;
-    padding: 4px
+    position: relative;
+    width: 76px;
+    height: 76px;
+    object-fit: contain
 }
 
 .brand div,
@@ -592,19 +590,6 @@ tbody tr:hover {
     min-height: 100vh
 }
 
-.center-screen {
-    min-height: 100vh;
-    display: grid;
-    place-items: center
-}
-
-.center-screen .card {
-    background: #fff;
-    padding: 22px 28px;
-    border-radius: 14px;
-    box-shadow: 0 16px 40px rgba(15, 23, 42, .1)
-}
-
 .toast-container {
     position: fixed;
     right: 22px;
@@ -812,12 +797,64 @@ tbody tr:hover {
     border-radius: 10px
 }
 
-.app-card:hover .app-logo img {
-    transform: scale(1.05)
+/* Card logos float gently, one after another; hovering snaps them forward
+   with a shine across the tile. */
+.app-card .app-logo {
+    position: relative;
+    transition: transform .25s cubic-bezier(.2, 1.6, .4, 1)
 }
 
-.app-logo img {
-    transition: transform .2s ease
+.app-card .app-logo img {
+    animation: logo-float 3.6s ease-in-out infinite
+}
+
+.app-card:nth-child(2) .app-logo img {
+    animation-delay: -1.2s
+}
+
+.app-card:nth-child(3) .app-logo img {
+    animation-delay: -2.4s
+}
+
+.app-card .app-logo::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, .8) 50%, transparent 65%);
+    transform: translateX(-110%)
+}
+
+.app-card:is(:hover, :focus-visible) .app-logo {
+    transform: scale(1.14) rotate(-4deg)
+}
+
+.app-card:is(:hover, :focus-visible) .app-logo::after {
+    transform: translateX(110%);
+    transition: transform .6s ease-out
+}
+
+.app-card:active {
+    transform: scale(.985)
+}
+
+@keyframes logo-float {
+    50% {
+        transform: translateY(-3px) scale(1.04)
+    }
+}
+
+@media(prefers-reduced-motion:reduce) {
+    .app-card .app-logo img {
+        animation: none
+    }
+
+    .app-card:is(:hover, :focus-visible) .app-logo {
+        transform: none
+    }
+
+    .app-card:is(:hover, :focus-visible) .app-logo::after {
+        transition: none
+    }
 }
 
 .nav-hint {
@@ -1986,6 +2023,190 @@ tbody tr:hover {
     overflow: hidden
 }
 
+/* On login the logo lands after the .45s screen transition. The hit-* keyframes
+   are the splash's, in index.html; logo-glow is in LoginPage.css. */
+.brand {
+    position: relative;
+    user-select: none;
+    animation: hit-shake .4s .45s linear
+}
+
+.brand::before,
+.brand::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 10px;
+    width: 76px;
+    height: 76px;
+    border-radius: 50%;
+    opacity: 0;
+    pointer-events: none
+}
+
+.brand::before {
+    background: radial-gradient(circle, #fef3c7, #f59e0b 30%, #dc2626 50%, transparent 70%);
+    animation: hit-flash .6s .45s ease-out
+}
+
+.brand::after {
+    border: 3px solid #f59e0b;
+    animation: hit-wave .8s .45s cubic-bezier(.1, .7, .3, 1)
+}
+
+@keyframes brand-hit {
+    25% {
+        transform: scale(.82)
+    }
+
+    60% {
+        transform: scale(1.1)
+    }
+}
+
+/* Splash, login and dashboard share these names, so the navy panel and logo
+   move from one screen to the next. */
+.sidebar {
+    view-transition-name: brand-panel
+}
+
+.brand img {
+    view-transition-name: brand-logo;
+    animation: brand-hit .45s .45s ease-out, logo-glow 1.6s .9s ease-in-out infinite alternate
+}
+
+/* Speeds up as it travels, so it hits instead of settling. */
+::view-transition-group(brand-logo) {
+    animation-timing-function: cubic-bezier(.7, 0, 1, .6) !important
+}
+
+.main-content {
+    view-transition-name: page
+}
+
+.admin-shell {
+    background: #dcebff
+}
+
+/* First in the shell, so the sidebar and page paint over it. */
+.shell-rain {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none
+}
+
+/* Painted above the moving page. */
+.toast-container {
+    view-transition-name: toasts
+}
+
+::view-transition-old(page) {
+    animation: page-out .18s ease-in both
+}
+
+::view-transition-new(page) {
+    animation: page-in .32s .1s cubic-bezier(.2, 0, 0, 1) both
+}
+
+:root {
+    --page-shift: 48px
+}
+
+:root[data-nav="back"] {
+    --page-shift: -48px
+}
+
+@keyframes page-out {
+    to {
+        opacity: 0;
+        transform: translateX(calc(var(--page-shift) * -1))
+    }
+}
+
+@keyframes page-in {
+    from {
+        opacity: 0;
+        transform: translateX(var(--page-shift))
+    }
+}
+
+::view-transition-group(*) {
+    animation-duration: .45s;
+    animation-timing-function: cubic-bezier(.2, 0, 0, 1)
+}
+
+::view-transition-old(brand-panel),
+::view-transition-new(brand-panel) {
+    height: 100%;
+    object-fit: cover;
+    object-position: left top
+}
+
+@media(prefers-reduced-motion:reduce) {
+    .brand,
+    .brand::before,
+    .brand::after,
+    .brand img {
+        animation: none
+    }
+
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+        animation: none !important
+    }
+}
+
+.code-dialog {
+    width: min(380px, calc(100vw - 32px));
+    margin: auto;
+    padding: 16px 0 0;
+    border: 1px solid #e4e8ef;
+    border-radius: 10px
+}
+
+.code-dialog::backdrop {
+    background: rgba(15, 23, 42, .45)
+}
+
+.code-dialog h3 {
+    margin: 0 0 12px;
+    color: #111827;
+    font-size: .95rem
+}
+
+.code-dialog p {
+    margin: 0;
+    color: #475467;
+    font-size: .85rem
+}
+
+.code-dialog p[role="alert"] {
+    min-height: 1.2em;
+    margin-top: 8px;
+    color: #b42318;
+    font-size: .78rem
+}
+
+.code-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px
+}
+
+.manage-stack {
+    display: grid;
+    gap: 18px;
+    min-width: 0
+}
+
+.manage-stack .manage-col:not(:only-child) .manage-list {
+    max-height: 260px
+}
+
 .manage-col-head {
     display: flex;
     align-items: center;
@@ -2489,4 +2710,23 @@ tbody tr:hover {
         position: static;
         grid-template-columns: repeat(2, minmax(0, 1fr))
     }
+}
+
+/* Text that sits directly on the blue background. */
+.view-subtitle,
+.section-heading p,
+.section-count,
+.manage-title p,
+.guide-header p:not(.eyebrow) {
+    color: #3f4c61
+}
+
+/* Blue edge, so the white cards stand out from the light blue background. */
+.stat-card,
+.app-card {
+    border: 1.5px solid #60a5fa
+}
+
+.app-card:is(:hover, :focus-visible) {
+    border-color: #2563eb
 }

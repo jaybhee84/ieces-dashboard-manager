@@ -6,7 +6,9 @@ import {
   getAppAllowedEmails,
   addAppAllowedEmail,
   removeAppAllowedEmail,
+  isSuperadminEmail,
 } from "../lib/supabaseClient";
+import { withTransition } from "../lib/transition";
 import reportLogo from "../image/app-logos/ieces-report.png";
 import portalLogo from "../image/app-logos/ieces-portal.png";
 import newsLogo from "../image/app-logos/ieces-media-manager.png";
@@ -119,6 +121,10 @@ export const apps = [
       "Monitor news publishing, content updates and editorial activity.",
     logo: newsLogo,
     tone: "amber",
+    allowLists: [
+      { key: "news", title: "Allowed teachers", who: "teachers" },
+      { key: "news_student", title: "Allowed students", who: "students" },
+    ],
   },
 ];
 export { Icon };
@@ -133,23 +139,27 @@ const presenceKeys = (entry) =>
     .map((value) => String(value).trim().toLowerCase());
 
 // ── Allow access column ───────────────────────────────────────────────────────
-function AppAllowedEmails({ app, currentUserEmail, addToast }) {
+function AppAllowedEmails({ app, list, currentUserEmail, addToast, showSuperadmin }) {
+  const listName = list.who ? `${app.title} ${list.who}` : app.title;
   const [emails, setEmails] = useState([]);
   const [newEmail, setNewEmail] = useState("");
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
   const [removingId, setRemovingId] = useState(null);
+  const visibleEmails = showSuperadmin
+    ? emails
+    : emails.filter((row) => !isSuperadminEmail(row.email));
 
   const isValidEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await getAppAllowedEmails(app.key);
+    const { data, error } = await getAppAllowedEmails(list.key);
     if (error)
-      addToast(`Failed to load allowed emails for ${app.title}.`, "error");
+      addToast(`Failed to load allowed emails for ${listName}.`, "error");
     else setEmails(data);
     setLoading(false);
-  }, [app.key, app.title, addToast]);
+  }, [list.key, listName, addToast]);
 
   useEffect(() => {
     load();
@@ -167,12 +177,12 @@ function AppAllowedEmails({ app, currentUserEmail, addToast }) {
       return;
     }
     setAdding(true);
-    const error = await addAppAllowedEmail(app.key, email, currentUserEmail);
+    const error = await addAppAllowedEmail(list.key, email, currentUserEmail);
     setAdding(false);
     if (error) {
       addToast(error.message || "Failed to add email.", "error");
     } else {
-      addToast(`${email} added to ${app.title} allowed list.`, "success");
+      addToast(`${email} added to ${listName} allowed list.`, "success");
       setNewEmail("");
       await load();
     }
@@ -180,33 +190,36 @@ function AppAllowedEmails({ app, currentUserEmail, addToast }) {
 
   const handleRemove = async (id, email) => {
     setRemovingId(id);
-    const error = await removeAppAllowedEmail(app.key, id);
+    const error = await removeAppAllowedEmail(list.key, id);
     setRemovingId(null);
     if (error) {
       addToast(error.message || "Failed to remove email.", "error");
     } else {
-      addToast(`${email} removed from ${app.title} allowed list.`, "success");
+      addToast(`${email} removed from ${listName} allowed list.`, "success");
       setEmails((prev) => prev.filter((r) => r.id !== id));
     }
   };
 
   return (
-    <section className="manage-col" aria-labelledby="manage-allow-title">
+    <section className="manage-col" aria-labelledby={`manage-allow-title-${list.key}`}>
       <header className="manage-col-head">
         <div>
-          <h3 id="manage-allow-title">
-            Allowed emails <span className="manage-count">{emails.length}</span>
+          <h3 id={`manage-allow-title-${list.key}`}>
+            {list.title} <span className="manage-count">{visibleEmails.length}</span>
           </h3>
-          <p>Only these emails can register in {app.title}.</p>
+          <p>
+            Only these emails can register in {app.title}
+            {list.who ? ` as ${list.who}` : ""}.
+          </p>
         </div>
       </header>
 
       <form className="manage-form" onSubmit={handleAdd}>
         <div className="manage-form-row">
           <input
-            id="manage-allow-email"
+            id={`manage-allow-email-${list.key}`}
             type="email"
-            aria-label="Email address to allow"
+            aria-label={`Email address to add to ${list.title}`}
             placeholder="name@example.com"
             value={newEmail}
             onChange={(e) => setNewEmail(e.target.value)}
@@ -226,13 +239,13 @@ function AppAllowedEmails({ app, currentUserEmail, addToast }) {
 
       {loading ? (
         <p className="manage-empty">Loading…</p>
-      ) : emails.length === 0 ? (
+      ) : visibleEmails.length === 0 ? (
         <p className="manage-empty">
           No emails allowed yet. Add one above to open registration.
         </p>
       ) : (
         <ul className="manage-list">
-          {emails.map((row) => (
+          {visibleEmails.map((row) => (
             <li className="manage-row" key={row.id}>
               <div className="manage-row-main">
                 <strong>{row.email}</strong>
@@ -386,9 +399,11 @@ function AccountHelp({ profile, addToast, resetting, onSendReset }) {
       </form>
 
       <div className="manage-help-actions">
-        <button className="manage-link" disabled={busy} onClick={onSendReset}>
-          {resetting ? "Sending…" : "Send reset email"}
-        </button>
+        {profile.canEmailReset && (
+          <button className="manage-link" disabled={busy} onClick={onSendReset}>
+            {resetting ? "Sending…" : "Send reset email"}
+          </button>
+        )}
         {!account.email_confirmed && (
           <button
             className="manage-link"
@@ -424,11 +439,15 @@ function AccountHelp({ profile, addToast, resetting, onSendReset }) {
   );
 }
 
+// Must be at least 6 characters, the minimum dashboard_account_action accepts.
+const DEFAULT_PASSWORD = "user123";
+
 // ── Registered users column ───────────────────────────────────────────────────
 function UserDirectory({ app, directory, addToast, onRefresh }) {
   const [resetting, setResetting] = useState("");
   const [deleting, setDeleting] = useState("");
   const [confirming, setConfirming] = useState("");
+  const [confirmingReset, setConfirmingReset] = useState("");
   const [helping, setHelping] = useState("");
   const onlineIds = new Set(
     directory.presence
@@ -450,10 +469,28 @@ function UserDirectory({ app, directory, addToast, onRefresh }) {
       addToast(`Password recovery email sent to ${profile.email}.`, "success");
   };
 
+  const resetToDefault = async (profile) => {
+    setConfirmingReset("");
+    setResetting(profile.id);
+    const result = await dashboardAccountAction("set_password", profile, {
+      password: DEFAULT_PASSWORD,
+    });
+    setResetting("");
+    if (result?.error) {
+      addToast(result.error, "error");
+      return;
+    }
+    addToast(
+      `${profile.full_name}'s password is now ${DEFAULT_PASSWORD}.`,
+      "success",
+      8000,
+    );
+  };
+
   const deleteAccount = async (profile) => {
     setConfirming("");
     setDeleting(profile.id);
-    const result = await dashboardDeleteUser(profile.id);
+    const result = await dashboardDeleteUser(profile.id, app.key);
     setDeleting("");
     if (result?.error) {
       addToast(result.error || "Could not delete the account.", "error");
@@ -498,10 +535,11 @@ function UserDirectory({ app, directory, addToast, onRefresh }) {
               profile.email?.trim().toLowerCase() === "jaybhee84@gmail.com";
             const busy = resetting === profile.id || deleting === profile.id;
             const isConfirming = confirming === profile.id;
+            const isConfirmingReset = confirmingReset === profile.id;
             const isHelping = helping === profile.id;
             return (
               <li
-                className={`manage-row ${isConfirming ? "confirming" : ""} ${isHelping ? "open" : ""}`}
+                className={`manage-row ${isConfirming || isConfirmingReset ? "confirming" : ""} ${isHelping ? "open" : ""}`}
                 key={`${app.key}-${profile.id}`}
               >
                 <div className="manage-row-main">
@@ -533,6 +571,24 @@ function UserDirectory({ app, directory, addToast, onRefresh }) {
                       Cancel
                     </button>
                   </div>
+                ) : isConfirmingReset ? (
+                  <div className="manage-row-actions">
+                    <span className="manage-confirm-text">
+                      Reset password to {DEFAULT_PASSWORD}?
+                    </span>
+                    <button
+                      className="manage-btn danger"
+                      onClick={() => resetToDefault(profile)}
+                    >
+                      Reset
+                    </button>
+                    <button
+                      className="manage-link"
+                      onClick={() => setConfirmingReset("")}
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 ) : (
                   <div className="manage-row-actions">
                     <button
@@ -541,6 +597,13 @@ function UserDirectory({ app, directory, addToast, onRefresh }) {
                       onClick={() => setHelping(isHelping ? "" : profile.id)}
                     >
                       {isHelping ? "Close" : "Account help"}
+                    </button>
+                    <button
+                      className="manage-link"
+                      disabled={busy}
+                      onClick={() => setConfirmingReset(profile.id)}
+                    >
+                      {resetting === profile.id ? "Resetting…" : "Reset password"}
                     </button>
                     <button
                       className="manage-link danger"
@@ -576,14 +639,19 @@ function AppManagementView({
   onRefresh,
   onBack,
   currentUserEmail,
+  showSuperadmin,
 }) {
+  const allowLists = app.allowLists ?? [{ key: app.key, title: "Allowed emails" }];
   return (
     <section className="manage-view">
       <header className="manage-title">
         <button className="manage-back" onClick={onBack}>
           ← Applications
         </button>
-        <span className={`app-logo ${app.tone}`}>
+        <span
+          className={`app-logo ${app.tone}`}
+          style={{ viewTransitionName: `app-logo-${app.key}` }}
+        >
           <img src={app.logo} alt="" />
         </span>
         <div>
@@ -596,11 +664,18 @@ function AppManagementView({
       </header>
 
       <div className="manage-grid">
-        <AppAllowedEmails
-          app={app}
-          currentUserEmail={currentUserEmail}
-          addToast={addToast}
-        />
+        <div className="manage-stack">
+          {allowLists.map((list) => (
+            <AppAllowedEmails
+              key={list.key}
+              app={app}
+              list={list}
+              currentUserEmail={currentUserEmail}
+              addToast={addToast}
+              showSuperadmin={showSuperadmin}
+            />
+          ))}
+        </div>
         <UserDirectory
           app={app}
           directory={directory}
@@ -618,8 +693,18 @@ export default function DashboardPage({
   directories,
   onRefresh,
   addToast,
+  showSuperadmin,
 }) {
   const [selectedApp, setSelectedApp] = useState(null);
+  // app: the application to open, or null to go back to the list.
+  const openApp = (app) =>
+    withTransition(
+      () => {
+        setSelectedApp(app);
+        window.scrollTo(0, 0);
+      },
+      app ? "forward" : "back",
+    );
   const firstName =
     user?.user_metadata?.full_name?.split(" ")[0] ||
     user?.email?.split("@")[0] ||
@@ -715,16 +800,19 @@ export default function DashboardPage({
                 className="app-card clickable-card"
                 role="button"
                 tabIndex="0"
-                onClick={() => setSelectedApp(app)}
+                onClick={() => openApp(app)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    setSelectedApp(app);
+                    openApp(app);
                   }
                 }}
               >
                 <div className="app-card-top">
-                  <span className={`app-logo ${app.tone}`}>
+                  <span
+                    className={`app-logo ${app.tone}`}
+                    style={{ viewTransitionName: `app-logo-${app.key}` }}
+                  >
                     <img src={app.logo} alt={`${app.title} logo`} />
                   </span>
                   <span className="status-pill">
@@ -770,8 +858,9 @@ export default function DashboardPage({
           directory={directories?.[selectedApp.key] || { users: [], presence: [] }}
           addToast={addToast}
           onRefresh={onRefresh}
-          onBack={() => setSelectedApp(null)}
+          onBack={() => openApp(null)}
           currentUserEmail={user?.email}
+          showSuperadmin={showSuperadmin}
         />
       )}
     </div>

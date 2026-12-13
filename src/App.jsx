@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import { supabase } from "./lib/supabaseClient";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { supabase, isSuperadminEmail } from "./lib/supabaseClient";
+import DigitalRain from "./lib/DigitalRain";
+import { withTransition } from "./lib/transition";
 import LoginPage from "./pages/LoginPage";
 import DashboardPage, { Icon } from "./pages/DashboardPage";
 import AllowedEmailsPage from "./pages/AllowedEmailsPage";
@@ -37,6 +39,8 @@ function Toast({ toasts, dismiss }) {
     </div>
   );
 }
+
+const SPLASH_MS = 2000;
 
 const metadataContainers = (profile) => [
   profile,
@@ -92,6 +96,10 @@ const sourceAliases = {
 const matchesSource = (registeredSource, source) =>
   sourceAliases[source]?.has(registeredSource) ?? registeredSource === source;
 
+const isSuperadmin = (profile) =>
+  isSuperadminEmail(profileEmail(profile)) ||
+  profile.username?.toLowerCase() === "superadmin";
+
 const normalizeProfile = (profile, source) => ({
   id: profile.id,
   email: profileEmail(profile) || profile.username || "No email available",
@@ -108,7 +116,33 @@ const normalizeProfile = (profile, source) => ({
     "Unnamed user",
   role: profile.role || "user",
   source,
+  superadmin: isSuperadmin(profile),
+  // Newer Media logins use a private address that cannot receive email.
+  canEmailReset: !profile.auth_email || profile.auth_email === profile.real_email,
 });
+
+// shortcut: hides rows on screen only; add RLS rules if managers must not be able to read them.
+// SHA-256, because this repository is public.
+const SUPERADMIN_CODE_HASH =
+  "f31f9d774ee2dbe58087480ed69f30799e634d7d0828b97d32d9301d49eea389";
+
+const sha256 = async (text) => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+};
+
+const withoutSuperadmins = (directories) =>
+  Object.fromEntries(
+    Object.entries(directories).map(([key, { users, presence }]) => [
+      key,
+      {
+        users: users.filter((row) => !row.superadmin),
+        presence: presence.filter((row) => !row.superadmin),
+      },
+    ]),
+  );
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 const PAGES = {
@@ -121,6 +155,9 @@ function App() {
   const [session, setSession] = useState(null);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [booting, setBooting] = useState(true);
+  const appliedToken = useRef(undefined);
+  const logoutDialog = useRef(null);
   const [toasts, setToasts] = useState([]);
   const [checking, setChecking] = useState(false);
   const [isOwner, setIsOwner] = useState(false);
@@ -131,6 +168,11 @@ function App() {
     portal: { users: [], presence: [] },
     news: { users: [], presence: [] },
   });
+
+  const [showSuperadmin, setShowSuperadmin] = useState(false);
+  const [codeError, setCodeError] = useState("");
+  const codeDialog = useRef(null);
+  const logoClicks = useRef({ count: 0, last: 0 });
 
   const addToast = useCallback((message, type = "info", duration = 4000) => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -145,9 +187,10 @@ function App() {
   }, []);
 
   const loadDirectories = useCallback(async () => {
-    const [sharedProfiles, portalProfiles, presence, reportAllowed, newsAllowed] = await Promise.all([
+    const [sharedProfiles, portalProfiles, mediaProfiles, presence, reportAllowed, newsAllowed] = await Promise.all([
       supabase.from("profiles").select("*"),
       supabase.from("portal_profile").select("*"),
+      supabase.from("media_profiles").select("*"),
       supabase.from("user_presence").select("*"),
       supabase.from("report_allowed_users").select("email"),
       supabase.from("news_allowed_users").select("email"),
@@ -157,8 +200,24 @@ function App() {
       console.warn("Could not load IECES profiles:", sharedProfiles.error.message);
     if (portalProfiles.error)
       console.warn("Could not load Portal profiles:", portalProfiles.error.message);
+    if (mediaProfiles.error)
+      console.warn("Could not load Media profiles:", mediaProfiles.error.message);
 
-    const presenceRows = presence.error ? [] : (presence.data ?? []);
+    const mediaRows = (mediaProfiles.data ?? []).map((profile) => ({
+      ...profile,
+      email: profile.real_email,
+    }));
+    const mediaIds = new Set(mediaRows.map((profile) => profile.id));
+
+    const superadminIds = new Set(
+      [...(sharedProfiles.data ?? []), ...(portalProfiles.data ?? []), ...mediaRows]
+        .filter(isSuperadmin)
+        .map((profile) => profile.id),
+    );
+    const presenceRows = (presence.data ?? []).map((row) => ({
+      ...row,
+      superadmin: superadminIds.has(row.user_id) || isSuperadminEmail(row.email),
+    }));
     const allowedSet = (result) => new Set(
       (result.data ?? []).map((row) => row.email?.trim().toLowerCase()),
     );
@@ -188,7 +247,13 @@ function App() {
         presence: presenceRows.filter((row) => row.app_id === "portal"),
       },
       news: {
-        users: profilesFor(sharedProfiles, allowedSet(newsAllowed), "news"),
+        // media_profiles holds current accounts; older ones may only be in profiles.
+        users: [
+          ...mediaRows.map((profile) => normalizeProfile(profile, "news")),
+          ...profilesFor(sharedProfiles, allowedSet(newsAllowed), "news").filter(
+            (profile) => !mediaIds.has(profile.id),
+          ),
+        ],
         presence: presenceRows.filter((row) => row.app_id === "media"),
       },
     });
@@ -196,18 +261,33 @@ function App() {
 
   const loadSession = useCallback(
     async (nextSession) => {
-      setSession(nextSession);
-      setUser(nextSession?.user ?? null);
+      const applySession = () => {
+        setSession(nextSession);
+        setUser(nextSession?.user ?? null);
+        if (!nextSession) {
+          setIsOwner(false);
+          setShowSuperadmin(false);
+          setActivePage(PAGES.dashboard);
+        }
+      };
+      const token = nextSession?.access_token ?? null;
+      const previous = appliedToken.current;
+      appliedToken.current = token;
+      // Supabase also reports each login and logout itself; applying the same
+      // session twice would cut the transition short.
+      if (token !== previous) {
+        if (previous !== undefined && Boolean(token) !== Boolean(previous))
+          withTransition(applySession);
+        else applySession();
+      }
       if (nextSession) {
         // Only the owner manages who may register a dashboard admin account.
         const [owner] = await Promise.all([
           supabase.rpc("is_dashboard_owner"),
           loadDirectories(),
         ]);
-        setIsOwner(owner.data === true);
-      } else {
-        setIsOwner(false);
-        setActivePage(PAGES.dashboard);
+        // Ignore the answer if the user logged out while waiting for it.
+        if (appliedToken.current === token) setIsOwner(owner.data === true);
       }
       setLoading(false);
     },
@@ -224,6 +304,19 @@ function App() {
     });
     return () => subscription.unsubscribe();
   }, [loadSession]);
+
+  useEffect(() => {
+    if (loading) return undefined;
+    const timer = setTimeout(
+      () =>
+        withTransition(() => {
+          document.getElementById("splash")?.remove();
+          setBooting(false);
+        }),
+      Math.max(0, SPLASH_MS - performance.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   useEffect(() => {
     if (!session) return undefined;
@@ -291,13 +384,48 @@ function App() {
   }, []);
 
   const logout = async () => {
+    logoutDialog.current?.close();
     await supabase.auth.signOut();
-    setSession(null);
-    setUser(null);
-    setIsOwner(false);
-    setActivePage(PAGES.dashboard);
+    await loadSession(null);
     addToast("Logged out successfully.", "success");
   };
+
+  // Hidden entry: five quick clicks on the logo ask for the superadmin code.
+  const handleLogoClick = () => {
+    const now = Date.now();
+    const clicks = logoClicks.current;
+    clicks.count = now - clicks.last > 1500 ? 1 : clicks.count + 1;
+    clicks.last = now;
+    if (clicks.count < 5) return;
+    clicks.count = 0;
+    if (showSuperadmin) {
+      setShowSuperadmin(false);
+      addToast("Superadmin accounts are hidden.");
+      return;
+    }
+    setCodeError("");
+    codeDialog.current?.showModal();
+  };
+
+  const submitCode = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const code = new FormData(form).get("code").trim();
+    if ((await sha256(code)) !== SUPERADMIN_CODE_HASH) {
+      setCodeError("Incorrect code. Try again.");
+      form.reset();
+      return;
+    }
+    setShowSuperadmin(true);
+    codeDialog.current?.close();
+    addToast("Superadmin accounts are now shown.", "success");
+  };
+
+  const openPage = (page) =>
+    withTransition(() => {
+      setActivePage(page);
+      window.scrollTo(0, 0);
+    });
 
   const checkForUpdates = async () => {
     setChecking(true);
@@ -315,12 +443,8 @@ function App() {
   const dismissToast = (id) =>
     setToasts((previous) => previous.filter((toast) => toast.id !== id));
 
-  if (loading)
-    return (
-      <div className="center-screen">
-        <div className="card">Loading admin dashboard…</div>
-      </div>
-    );
+  // The splash in index.html covers the window until this point.
+  if (loading || booting) return null;
 
   if (!session)
     return (
@@ -332,8 +456,14 @@ function App() {
 
   return (
     <div className="admin-shell">
+      <DigitalRain
+        className="shell-rain"
+        color="#2563eb"
+        headColor="#1d4ed8"
+        opacity={0.28}
+      />
       <aside className="sidebar">
-        <div className="brand">
+        <div className="brand" onClick={handleLogoClick}>
           <img src={logo} alt="IECES" />
           <div>
             <strong>IECES</strong>
@@ -344,8 +474,11 @@ function App() {
           <button
             className={activePage === PAGES.dashboard ? "active" : ""}
             onClick={() => {
-              setActivePage(PAGES.dashboard);
-              setDashboardNavigationKey((key) => key + 1);
+              withTransition(() => {
+                setActivePage(PAGES.dashboard);
+                setDashboardNavigationKey((key) => key + 1);
+                window.scrollTo(0, 0);
+              }, "back");
             }}
           >
             <Icon name="grid" /> Dashboard
@@ -355,7 +488,7 @@ function App() {
               <p>Access Control</p>
               <button
                 className={activePage === PAGES.allowedEmails ? "active" : ""}
-                onClick={() => setActivePage(PAGES.allowedEmails)}
+                onClick={() => openPage(PAGES.allowedEmails)}
               >
                 <Icon name="users" /> Allowed Emails
               </button>
@@ -364,7 +497,7 @@ function App() {
           <p>Help</p>
           <button
             className={activePage === PAGES.guide ? "active" : ""}
-            onClick={() => setActivePage(PAGES.guide)}
+            onClick={() => openPage(PAGES.guide)}
           >
             <Icon name="book" /> User Guide
           </button>
@@ -386,7 +519,11 @@ function App() {
             </strong>
             <span>{user?.email} · IECES</span>
           </div>
-          <button onClick={logout} aria-label="Log out" title="Log out">
+          <button
+            onClick={() => logoutDialog.current?.showModal()}
+            aria-label="Log out"
+            title="Log out"
+          >
             <Icon name="logout" size={18} />
           </button>
         </div>
@@ -396,7 +533,8 @@ function App() {
           <DashboardPage
             key={dashboardNavigationKey}
             user={user}
-            directories={directories}
+            directories={showSuperadmin ? directories : withoutSuperadmins(directories)}
+            showSuperadmin={showSuperadmin}
             onRefresh={loadDirectories}
             addToast={addToast}
           />
@@ -409,6 +547,61 @@ function App() {
           />
         )}
       </main>
+      <dialog
+        ref={logoutDialog}
+        className="code-dialog"
+        aria-labelledby="logout-dialog-title"
+        aria-describedby="logout-dialog-text"
+      >
+        <div className="manage-form">
+          <h3 id="logout-dialog-title">Log out?</h3>
+          <p id="logout-dialog-text">
+            You will need your username and password to sign in again.
+          </p>
+          <div className="code-dialog-actions">
+            <button
+              className="manage-link"
+              onClick={() => logoutDialog.current?.close()}
+            >
+              Cancel
+            </button>
+            <button className="manage-btn" onClick={logout} autoFocus>
+              Log out
+            </button>
+          </div>
+        </div>
+      </dialog>
+      <dialog
+        ref={codeDialog}
+        className="code-dialog"
+        aria-labelledby="code-dialog-title"
+        onClose={(event) => event.currentTarget.querySelector("form").reset()}
+      >
+        <form className="manage-form" onSubmit={submitCode}>
+          <h3 id="code-dialog-title">Enter code</h3>
+          <div className="manage-form-row">
+            <input
+              name="code"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              aria-label="Code"
+              aria-describedby="code-dialog-error"
+              autoFocus
+              required
+            />
+            <button type="submit" className="manage-btn">Continue</button>
+            <button
+              type="button"
+              className="manage-link"
+              onClick={() => codeDialog.current?.close()}
+            >
+              Cancel
+            </button>
+          </div>
+          <p id="code-dialog-error" role="alert">{codeError}</p>
+        </form>
+      </dialog>
       <Toast toasts={toasts} dismiss={dismissToast} />
     </div>
   );

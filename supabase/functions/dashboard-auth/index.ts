@@ -10,6 +10,22 @@ const supabaseAdmin = createClient(
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
 );
 
+// Every table that ties a login to an IECES app. Add new apps here.
+const PROFILE_TABLES = [
+  { table: "profiles", key: "id" },
+  { table: "portal_profile", key: "id" },
+  { table: "media_profiles", key: "id" },
+  { table: "bmi_profiles", key: "id" },
+  { table: "dashboard_profiles", key: "user_id" },
+];
+
+// The tables each managed app owns.
+const APP_TABLES: Record<string, string[]> = {
+  report: ["profiles"],
+  portal: ["portal_profile"],
+  news: ["media_profiles", "profiles"],
+};
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -26,7 +42,7 @@ Deno.serve(async (request: Request) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
-  const { action, email, password, username, display_name, user_id } =
+  const { action, email, password, username, display_name, user_id, app } =
     (await request.json()) as {
       action?: string;
       email?: string;
@@ -34,6 +50,7 @@ Deno.serve(async (request: Request) => {
       username?: string;
       display_name?: string;
       user_id?: string;
+      app?: string;
     };
 
   // ── REGISTER ───────────────────────────────────────────────────────────────
@@ -140,9 +157,11 @@ Deno.serve(async (request: Request) => {
   }
 
   // ── DELETE ACCOUNT ─────────────────────────────────────────────────────────
-  if (action === "delete_user") {
-    if (!user_id) {
-      return json(400, { error: "user_id is required." });
+  // Removes one app's profile, and the shared login only if no other app uses it.
+  if (action === "delete_app_user") {
+    const ownTables = app ? APP_TABLES[app] : undefined;
+    if (!user_id || !ownTables) {
+      return json(400, { error: "A user and an application are required." });
     }
 
     // Only signed-in Dashboard Manager accounts may delete users.
@@ -174,33 +193,43 @@ Deno.serve(async (request: Request) => {
       return json(403, { error: "The system owner account cannot be deleted." });
     }
 
-    // Check all known per-app profile tables.
-    // Add more tables here as new PROJECT RISING apps get profiles.
-    const [sharedProfile, bmiProfile] = await Promise.all([
-      supabaseAdmin.from("profiles").select("id").eq("user_id", user_id).maybeSingle(),
-      supabaseAdmin.from("bmi_profiles").select("id").eq("user_id", user_id).maybeSingle(),
-    ]);
+    const lookups = await Promise.all(
+      PROFILE_TABLES.map(({ table, key }) =>
+        supabaseAdmin.from(table).select("*").eq(key, user_id).maybeSingle()
+      ),
+    );
+    // A failed lookup must never be read as "not used by another app".
+    if (lookups.some((lookup) => lookup.error)) {
+      return json(500, {
+        error: "Could not check the user's other applications. Nothing was deleted.",
+      });
+    }
 
-    const usedElsewhere =
-      sharedProfile.data !== null || bmiProfile.data !== null;
+    const found = PROFILE_TABLES.filter((_, index) => lookups[index].data);
+    const sharedRow = lookups[PROFILE_TABLES.findIndex(({ table }) => table === "profiles")].data;
+    const isOwn = (table: string) =>
+      ownTables.includes(table) &&
+      // Report and older Media accounts share this table.
+      (table !== "profiles" || (sharedRow?.app_source === "news") === (app === "news"));
+    if (!found.some(({ table }) => isOwn(table))) {
+      return json(404, { error: "This user has no account in that application." });
+    }
+    const usedElsewhere = found.some(({ table }) => !isOwn(table));
 
-    // Always remove the dashboard profile.
-    await supabaseAdmin.from("dashboard_profiles").delete().eq("user_id", user_id);
-
-    if (!usedElsewhere) {
+    if (usedElsewhere) {
+      for (const { table, key } of found.filter(({ table }) => isOwn(table))) {
+        const { error } = await supabaseAdmin.from(table).delete().eq(key, user_id);
+        if (error) return json(500, { error: error.message });
+      }
+    } else {
+      // Profile rows are removed with the login (on delete cascade).
       const { error: delErr } = await supabaseAdmin.auth.admin.deleteUser(user_id);
       if (delErr) {
         return json(500, { error: delErr.message });
       }
     }
 
-    return json(200, {
-      success: true,
-      auth_deleted: !usedElsewhere,
-      message: usedElsewhere
-        ? "Dashboard profile removed. Auth account kept (used by another app)."
-        : "Dashboard profile and auth account permanently deleted.",
-    });
+    return json(200, { success: true, auth_deleted: !usedElsewhere });
   }
 
   return json(400, { error: "Unknown action." });

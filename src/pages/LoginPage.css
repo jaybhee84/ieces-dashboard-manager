@@ -1,5 +1,6 @@
 /* ── Page background ── */
 .login-page-container {
+  position: relative;
   min-height: 100vh;
   width: 100%;
   display: flex;
@@ -14,6 +15,62 @@
   box-sizing: border-box;
 }
 
+.login-rain {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* ── Neon border: one blue and one red-gold light travel around the card ── */
+@property --neon-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.login-card::before,
+.login-card::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  z-index: 1;
+  padding: 2px;
+  border-radius: 30px;
+  background: conic-gradient(
+    from var(--neon-angle),
+    transparent 0deg,
+    #2563eb 50deg,
+    #38bdf8 95deg,
+    #e0f2fe 105deg,
+    transparent 115deg,
+    transparent 180deg,
+    #dc2626 230deg,
+    #f59e0b 275deg,
+    #fef3c7 285deg,
+    transparent 295deg
+  );
+  /* Keeps only the ring, so the light never covers the form. */
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+  animation: neon-travel 6s linear infinite;
+}
+
+/* Soft glow from the same lights, behind the card so only the outside shows. */
+.login-card::after {
+  inset: -6px;
+  z-index: -1;
+  mask: none;
+  filter: blur(18px);
+}
+
+@keyframes neon-travel {
+  to {
+    --neon-angle: 360deg;
+  }
+}
+
 /* ── Two-panel card ── */
 .login-card {
   width: min(100%, 980px);
@@ -21,8 +78,9 @@
   display: flex;
   gap: 0;
   align-items: stretch;
+  position: relative;
+  isolation: isolate;
   border-radius: 28px;
-  overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: 0 32px 80px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04);
   box-sizing: border-box;
@@ -40,13 +98,28 @@
   border-right: 1px solid rgba(255, 255, 255, 0.07);
   text-align: center;
   gap: 0;
+  border-radius: 27px 0 0 27px;
+  view-transition-name: brand-panel;
 }
 
 .login-logo {
   width: 400px;
+  max-width: 100%;
   height: 400px;
   object-fit: contain;
   margin-bottom: 1.5rem;
+  view-transition-name: brand-logo;
+  animation: logo-glow 1.6s ease-in-out infinite alternate;
+}
+
+/* Only the glow behind the logo pulses; the logo itself stays still. */
+@keyframes logo-glow {
+  from {
+    filter: drop-shadow(0 0 8px rgba(220, 38, 38, 0.3));
+  }
+  to {
+    filter: drop-shadow(0 0 32px rgba(245, 158, 11, 0.75));
+  }
 }
 
 .brand-school {
@@ -71,9 +144,9 @@
 /* ── Right: form panel ── */
 .login-section {
   flex: 1;
+  border-radius: 0 27px 27px 0;
   padding: 3rem 3rem;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(24px);
+  background: #0e1629;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -229,12 +302,12 @@
 @media (max-width: 780px) {
   .login-card {
     flex-direction: column;
-    border-radius: 22px;
   }
 
   .login-brand {
     width: 100%;
     border-right: none;
+    border-radius: 27px 27px 0 0;
     border-bottom: 1px solid rgba(255, 255, 255, 0.07);
     padding: 2rem 1.5rem;
   }
@@ -245,6 +318,7 @@
   }
 
   .login-section {
+    border-radius: 0 0 27px 27px;
     padding: 2rem 1.75rem;
   }
 
@@ -307,4 +381,12 @@
   color: #f1f5f9;
   background: rgba(148, 163, 184, 0.14);
   outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-card::before,
+  .login-card::after,
+  .login-logo {
+    animation: none;
+  }
 }
