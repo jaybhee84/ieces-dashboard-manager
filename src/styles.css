@@ -2730,3 +2730,27 @@ tbody tr:hover {
 .app-card:is(:hover, :focus-visible) {
     border-color: #2563eb
 }
+
+/* Registered users: the full name on its own line, details and buttons below. */
+.manage-user {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding-block: 12px
+}
+
+.manage-user .manage-row-main,
+.manage-user .manage-help {
+    flex: 1 0 100%
+}
+
+.manage-user .manage-row-main :is(strong, span) {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal
+}
+
+.manage-user .manage-row-actions {
+    flex-wrap: wrap;
+    margin-left: auto
+}

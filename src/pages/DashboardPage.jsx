@@ -539,7 +539,7 @@ function UserDirectory({ app, directory, addToast, onRefresh }) {
             const isHelping = helping === profile.id;
             return (
               <li
-                className={`manage-row ${isConfirming || isConfirmingReset ? "confirming" : ""} ${isHelping ? "open" : ""}`}
+                className={`manage-row manage-user ${isConfirming || isConfirmingReset ? "confirming" : ""} ${isHelping ? "open" : ""}`}
                 key={`${app.key}-${profile.id}`}
               >
                 <div className="manage-row-main">
