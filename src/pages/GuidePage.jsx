@@ -62,9 +62,10 @@ const sections = [
       {
         task: "Stop an email from registering",
         steps: [
-          "Choose Remove beside the email.",
+          "Choose Remove beside the email, then confirm with the red Delete button.",
+          "Choose Cancel if you selected the wrong email.",
         ],
-        note: "Removing an email blocks new registration. In News Manager it also stops an existing teacher or student from using the app. For other applications, if the person already has an account, delete or disable the account as well.",
+        note: "If the person already registered with that email, their account in that application is deleted too. This cannot be undone. Their login is kept only if they use another IECES application.",
       },
     ],
   },
@@ -147,6 +148,7 @@ const ownerSection = {
         "Open Allowed Emails in the sidebar. Only the owner sees this page.",
         "Add the person's email, then ask them to create their account from the login screen.",
         "They become a manager: they can allow users, fix account problems and delete accounts.",
+        "To take access away, choose Remove beside the email and confirm. Their administrator account is deleted too.",
       ],
       note: "Managers cannot see Allowed Emails and cannot change or delete the owner's account.",
     },

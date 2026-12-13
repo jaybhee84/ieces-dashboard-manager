@@ -5,10 +5,11 @@ import {
   dashboardAccountAction,
   getAppAllowedEmails,
   addAppAllowedEmail,
-  removeAppAllowedEmail,
+  removeAllowedEmail,
   isSuperadminEmail,
 } from "../lib/supabaseClient";
 import { withTransition } from "../lib/transition";
+import { AllowedEmailRow } from "./AllowedEmailsPage";
 import reportLogo from "../image/app-logos/ieces-report.png";
 import portalLogo from "../image/app-logos/ieces-portal.png";
 import newsLogo from "../image/app-logos/ieces-media-manager.png";
@@ -129,9 +130,12 @@ export const apps = [
 ];
 export { Icon };
 
+// The apps check in every minute while open. Their "offline" status is ignored:
+// they also send it when another window merely covers them.
+const ONLINE_WINDOW_MS = 180000;
 const isOnlinePresence = (entry) =>
-  entry.status === "online" &&
-  (!entry.last_seen || Date.now() - new Date(entry.last_seen).getTime() < 120000);
+  Boolean(entry.last_seen) &&
+  Date.now() - new Date(entry.last_seen).getTime() < ONLINE_WINDOW_MS;
 
 const presenceKeys = (entry) =>
   [entry.user_id, entry.id, entry.email]
@@ -139,7 +143,7 @@ const presenceKeys = (entry) =>
     .map((value) => String(value).trim().toLowerCase());
 
 // ── Allow access column ───────────────────────────────────────────────────────
-function AppAllowedEmails({ app, list, currentUserEmail, addToast, showSuperadmin }) {
+function AppAllowedEmails({ app, list, currentUserEmail, addToast, showSuperadmin, onRefresh }) {
   const listName = list.who ? `${app.title} ${list.who}` : app.title;
   const [emails, setEmails] = useState([]);
   const [newEmail, setNewEmail] = useState("");
@@ -190,14 +194,18 @@ function AppAllowedEmails({ app, list, currentUserEmail, addToast, showSuperadmi
 
   const handleRemove = async (id, email) => {
     setRemovingId(id);
-    const error = await removeAppAllowedEmail(list.key, id);
+    const result = await removeAllowedEmail(list.key, id);
     setRemovingId(null);
-    if (error) {
-      addToast(error.message || "Failed to remove email.", "error");
+    if (!result?.success) {
+      addToast(result?.error || "Failed to remove email.", "error");
     } else {
-      addToast(`${email} removed from ${listName} allowed list.`, "success");
+      addToast(
+        `${email} removed from ${listName} allowed list${result.account_deleted ? " and their account deleted" : ""}.`,
+        "success",
+      );
       setEmails((prev) => prev.filter((r) => r.id !== id));
     }
+    await onRefresh();
   };
 
   return (
@@ -246,24 +254,12 @@ function AppAllowedEmails({ app, list, currentUserEmail, addToast, showSuperadmi
       ) : (
         <ul className="manage-list">
           {visibleEmails.map((row) => (
-            <li className="manage-row" key={row.id}>
-              <div className="manage-row-main">
-                <strong>{row.email}</strong>
-                <span>
-                  Added by {row.added_by || "—"} ·{" "}
-                  {new Date(row.created_at).toLocaleDateString()}
-                </span>
-              </div>
-              <div className="manage-row-actions">
-                <button
-                  className="manage-link danger"
-                  disabled={removingId === row.id}
-                  onClick={() => handleRemove(row.id, row.email)}
-                >
-                  {removingId === row.id ? "Removing…" : "Remove"}
-                </button>
-              </div>
-            </li>
+            <AllowedEmailRow
+              key={row.id}
+              row={row}
+              removing={removingId === row.id}
+              onRemove={() => handleRemove(row.id, row.email)}
+            />
           ))}
         </ul>
       )}
@@ -673,6 +669,7 @@ function AppManagementView({
               currentUserEmail={currentUserEmail}
               addToast={addToast}
               showSuperadmin={showSuperadmin}
+              onRefresh={onRefresh}
             />
           ))}
         </div>

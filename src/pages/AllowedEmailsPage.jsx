@@ -1,6 +1,51 @@
 import { useEffect, useState, useCallback } from "react";
 import { getAllowedEmails, addAllowedEmail, removeAllowedEmail } from "../lib/supabaseClient";
 
+// One allowed email. Removing it also deletes its account, so it always asks first.
+export function AllowedEmailRow({ row, removing, onRemove }) {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <li className={`manage-row ${confirming ? "manage-user confirming" : ""}`}>
+      <div className="manage-row-main">
+        <strong>{row.email}</strong>
+        <span>
+          Added by {row.added_by || "—"} ·{" "}
+          {new Date(row.created_at).toLocaleDateString()}
+        </span>
+      </div>
+      {confirming ? (
+        <div className="manage-row-actions">
+          <span className="manage-confirm-text">
+            Remove and delete their account?
+          </span>
+          <button
+            className="manage-btn danger"
+            onClick={() => {
+              setConfirming(false);
+              onRemove();
+            }}
+          >
+            Delete
+          </button>
+          <button className="manage-link" onClick={() => setConfirming(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <div className="manage-row-actions">
+          <button
+            className="manage-link danger"
+            disabled={removing}
+            onClick={() => setConfirming(true)}
+          >
+            {removing ? "Removing…" : "Remove"}
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
 export default function AllowedEmailsPage({ currentUserEmail, addToast }) {
   const [emails, setEmails] = useState([]);
   const [newEmail, setNewEmail] = useState("");
@@ -45,12 +90,15 @@ export default function AllowedEmailsPage({ currentUserEmail, addToast }) {
 
   const handleRemove = async (id, email) => {
     setRemovingId(id);
-    const error = await removeAllowedEmail(id);
+    const result = await removeAllowedEmail("dashboard", id);
     setRemovingId(null);
-    if (error) {
-      addToast(error.message || "Failed to remove email.", "error");
+    if (!result?.success) {
+      addToast(result?.error || "Failed to remove email.", "error");
     } else {
-      addToast(`${email} removed from allowed list.`, "success");
+      addToast(
+        `${email} removed from allowed list${result.account_deleted ? " and their account deleted" : ""}.`,
+        "success",
+      );
       setEmails((prev) => prev.filter((r) => r.id !== id));
     }
   };
@@ -98,24 +146,12 @@ export default function AllowedEmailsPage({ currentUserEmail, addToast }) {
         ) : (
           <ul className="manage-list">
             {emails.map((row) => (
-              <li className="manage-row" key={row.id}>
-                <div className="manage-row-main">
-                  <strong>{row.email}</strong>
-                  <span>
-                    Added by {row.added_by || "—"} ·{" "}
-                    {new Date(row.created_at).toLocaleDateString()}
-                  </span>
-                </div>
-                <div className="manage-row-actions">
-                  <button
-                    className="manage-link danger"
-                    disabled={removingId === row.id}
-                    onClick={() => handleRemove(row.id, row.email)}
-                  >
-                    {removingId === row.id ? "Removing…" : "Remove"}
-                  </button>
-                </div>
-              </li>
+              <AllowedEmailRow
+                key={row.id}
+                row={row}
+                removing={removingId === row.id}
+                onRemove={() => handleRemove(row.id, row.email)}
+              />
             ))}
           </ul>
         )}

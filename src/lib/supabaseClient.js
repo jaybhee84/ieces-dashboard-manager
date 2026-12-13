@@ -61,12 +61,22 @@ export async function dashboardLoginEmail(username) {
   return { email: data || null, error };
 }
 
-// Removes the user from one app; the login stays if another app uses it.
-export async function dashboardDeleteUser(user_id, app) {
-  const result = await callDashboardAuth({ action: "delete_app_user", user_id, app });
+async function callDelete(body) {
+  const result = await callDashboardAuth(body);
   return result?.error === "Unknown action."
     ? { error: "Deleting accounts is paused until the updated dashboard-auth function is deployed in Supabase." }
     : result;
+}
+
+// Removes the user from one app; the login stays if another app uses it.
+export function dashboardDeleteUser(user_id, app) {
+  return callDelete({ action: "delete_app_user", user_id, app });
+}
+
+// Removes an email from an allowed list together with the account it registered.
+// list: "dashboard" or a per-app list key.
+export function removeAllowedEmail(list, allowed_id) {
+  return callDelete({ action: "remove_allowed_email", list, allowed_id });
 }
 
 // ── Dashboard allowed emails ──────────────────────────────────────────────────
@@ -75,14 +85,6 @@ export async function addAllowedEmail(email, added_by) {
   const { error } = await supabase
     .from("dashboard_allowed_users")
     .insert({ email: email.trim().toLowerCase(), added_by });
-  return error;
-}
-
-export async function removeAllowedEmail(id) {
-  const { error } = await supabase
-    .from("dashboard_allowed_users")
-    .delete()
-    .eq("id", id);
   return error;
 }
 
@@ -117,13 +119,5 @@ export async function addAppAllowedEmail(appKey, email, added_by) {
   const { error } = await supabase
     .from(appTable(appKey))
     .insert({ email: email.trim().toLowerCase(), added_by });
-  return error;
-}
-
-export async function removeAppAllowedEmail(appKey, id) {
-  const { error } = await supabase
-    .from(appTable(appKey))
-    .delete()
-    .eq("id", id);
   return error;
 }
