@@ -97,7 +97,7 @@ const Icon = ({ name, size = 20 }) => {
 export const apps = [
   {
     key: "report",
-    title: "IECES Report",
+    title: "IECES Admin Portal",
     category: "Operations",
     description:
       "Manage reports, approvals and analytics across the reporting workflow.",

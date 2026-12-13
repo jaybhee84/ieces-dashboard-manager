@@ -232,9 +232,23 @@ function App() {
           );
         })
         .map((profile) => normalizeProfile(profile, source));
+    const newsUsers = [
+      // media_profiles holds current accounts; older ones may only be in profiles.
+      ...mediaRows.map((profile) => normalizeProfile(profile, "news")),
+      ...profilesFor(sharedProfiles, allowedSet(newsAllowed), "news").filter(
+        (profile) => !mediaIds.has(profile.id),
+      ),
+    ];
+    const reportUsers = profilesFor(sharedProfiles, allowedSet(reportAllowed), "report");
+    // Registered accounts with no app label and no allowed email still belong
+    // here: the Admin Portal is the only app that registers into profiles now.
+    const listedIds = new Set([...newsUsers, ...reportUsers].map((profile) => profile.id));
+    const unlabelledUsers = (sharedProfiles.data ?? [])
+      .filter((profile) => !profileSource(profile) && !listedIds.has(profile.id))
+      .map((profile) => normalizeProfile(profile, "report"));
     setDirectories({
       report: {
-        users: profilesFor(sharedProfiles, allowedSet(reportAllowed), "report"),
+        users: [...reportUsers, ...unlabelledUsers],
         presence: presenceRows.filter((row) => row.app_id === "report"),
       },
       portal: {
@@ -247,13 +261,7 @@ function App() {
         presence: presenceRows.filter((row) => row.app_id === "portal"),
       },
       news: {
-        // media_profiles holds current accounts; older ones may only be in profiles.
-        users: [
-          ...mediaRows.map((profile) => normalizeProfile(profile, "news")),
-          ...profilesFor(sharedProfiles, allowedSet(newsAllowed), "news").filter(
-            (profile) => !mediaIds.has(profile.id),
-          ),
-        ],
+        users: newsUsers,
         presence: presenceRows.filter((row) => row.app_id === "media"),
       },
     });

@@ -40,7 +40,7 @@ const sections = [
       {
         task: "Open an application",
         steps: [
-          "Select a card (IECES Report, IECES Portal or News Manager) to manage its users.",
+          "Select a card (IECES Admin Portal, IECES Portal or News Manager) to manage its users.",
           "Choose ← Applications, or Dashboard in the sidebar, to go back.",
         ],
       },
